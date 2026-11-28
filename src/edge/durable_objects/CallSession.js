@@ -23,6 +23,7 @@ import { getKnownCaller, saveContactToLead, saveLeadCallDetails,
   saveCallTranscript,
   recordInboundLead,
 } from '../services/supabase.js';
+import { notifyPostCallSms } from '../services/postCallSms.js';
 import { buildGreeting } from '../services/greeting.js';
 import { parseSpokenEmail, isEmailPrompt, yesNo, spokenReadback, spellChars, spokenDomain, parseDomainOnly, domainResolves, findEmailInText, asksForEmailAgain, asksRepeat, EMAIL_PATTERN } from '../services/emailCapture.js';
 import { newDraft, draftEmail, applyCorrection, mergeRestatement, segmentLocal, rangeText, rangeLocked, lockRange, unlockAll, setRangeFromSpeech } from '../services/emailFix.js';
@@ -1726,6 +1727,19 @@ export class CallSession {
           await saveContactToLead(this.env, this.userId, this.callerNumber, { name: detail.name, email: detail.email });
           await saveLeadCallDetails(this.env, this.userId, this.callerNumber, detail);
         }
+      }
+
+      // OmniPulse: a text after real phone calls (not web calls or dashboard previews,
+      // which have no phone number). The dashboard decides whether anything is sent.
+      if (this.callerNumber && !this.systemTypeOverride) {
+        await notifyPostCallSms(this.env, {
+          userId: this.userId,
+          callId: this.callId,
+          callerNumber: this.callerNumber,
+          outcome,
+          followUp: !!this.followUp,
+          name: this.confirmedName || this.capturedContact?.name || this.followUp?.name || analysis.name || null,
+        });
       }
     }
 
