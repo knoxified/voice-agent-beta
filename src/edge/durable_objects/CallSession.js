@@ -1,6 +1,7 @@
 import { createLiveTranscription, sendAudio as sendToDeepgram, keepAlive } from '../services/stt.js';
 import { generateWithTools, streamWithTools } from '../services/llm.js';
 import { synthesizeSpeech, streamSpeech, EMOTIONS } from '../services/tts.js';
+import { ROUTE_TOOL, getRouteMasterEnabled } from '../services/routeMaster.js';
 import { TOOL_DEFS, MANAGE_TOOLS, QUESTION_TOOL, MESSAGE_TOOL, NAME_TOOL, LOOKUP_TOOL, executeTool, businessTimeZone, calendarProvider, canManageAppointments } from '../services/tools.js';
 import { decideOutcome, buildCallSummary } from '../services/callSummary.js';
 import { classifyStage } from '../services/qualifier.js';
@@ -36,6 +37,7 @@ export class CallSession {
     this.callId = null;
     this.userId = null;
     this.callerNumber = null;
+    this.routeMasterEnabled = false;
     this.provider = null;
     this.carrier = null; // 'signalwire' | 'twilio' on cXML calls, used to pick the transfer API
     this.isWebCall = false;
@@ -381,12 +383,14 @@ export class CallSession {
       this.knownCaller = null;
       console.log(`[Demo] industry: ${this.systemTypeOverride} | company: ${agentConfig.organization_name} | voice: ${this.voiceId}`);
     } else {
+      const routeEnabledP = getRouteMasterEnabled(this.env, this.userId); // runs alongside the config loads
       [voiceSettings, agentConfig, systemPrompts] = await Promise.all([
         getUserVoiceSettings(this.env, this.userId),
         getAgentConfig(this.env, this.userId),
         getEnabledSystemPrompts(this.env, this.userId, this.systemTypeOverride || null),
       ]);
       this.knownCaller = this.isWebCall ? null : await getKnownCaller(this.env, this.userId, this.callerNumber);
+      this.routeMasterEnabled = await routeEnabledP;
     }
 
     this.quotaExceededMessage = voiceSettings.quota_exceeded_message;
@@ -553,8 +557,9 @@ export class CallSession {
       let finalSpeaker = null;
 
       for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+        const routeTool = this.routeMasterEnabled && !this.isDemo ? [ROUTE_TOOL] : [];
         const lookup = (this.kbFaqs?.length || this.kbWebsite?.length || this.kbMemory?.length) ? [LOOKUP_TOOL] : [];
-          const toolList = round < MAX_TOOL_ROUNDS ? (this.actionUnlocked ? [...TOOL_DEFS, ...(canManageAppointments(this) ? MANAGE_TOOLS : []), NAME_TOOL, ...lookup, QUESTION_TOOL, MESSAGE_TOOL] : [NAME_TOOL, ...lookup, QUESTION_TOOL, MESSAGE_TOOL]) : null;
+          const toolList = round < MAX_TOOL_ROUNDS ? (this.actionUnlocked ? [...TOOL_DEFS, ...(canManageAppointments(this) ? MANAGE_TOOLS : []), NAME_TOOL, ...lookup, ...routeTool, QUESTION_TOOL, MESSAGE_TOOL] : [NAME_TOOL, ...lookup, ...routeTool, QUESTION_TOOL, MESSAGE_TOOL]) : null;
 
         // Speak each sentence as the model writes it, so the first words reach
         // the caller while the rest is still being generated. If streaming
@@ -1819,6 +1824,7 @@ const SILENCE_GOODBYE_LINES = [
 const FILLERS = {
   check_availability: ['Let me check that for you.', 'One moment while I look at the calendar.', 'Give me just a second to check.'],
   take_question: ['Let me make a note of that.', 'Good question, let me note that down.'],
+  plan_route: ['Give me a moment while I work out the best order.', 'One moment, I am mapping that out.', 'Bear with me while I plan that route.'],
   book_appointment: ['Give me a moment while I get that set up.', 'One moment, I am booking that for you now.', 'Bear with me a second while I lock that in.'],
 };
 

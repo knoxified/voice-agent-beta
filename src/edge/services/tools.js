@@ -9,6 +9,7 @@ import { rangesLabels } from './scheduling.js';
 import { logPendingQuestion } from './supabase.js';
 import { stripInvisible, editDistance } from './emailCapture.js';
 import { pickRelevant } from './knowledge.js';
+import { runPlanRoute } from './routeMaster.js';
 import * as calcom from './calcom.js';
 
 const MAX_AVAILABILITY_CHECKS = 4; // per call (1 credit each)
@@ -292,6 +293,7 @@ export async function executeTool(session, call) {
   if (name === 'lookup_business_info') return runLookup(session, args);
   if (name === 'take_question') return runTakeQuestion(session, args);
   if (name === 'take_message') return runTakeMessage(session, args);
+  if (name === 'plan_route') return session.routeMasterEnabled && !session.isDemo ? runPlanRoute(session, args) : { ok: false, error: 'unknown_tool' };
   if (name === 'check_availability' || name === 'book_appointment' || name === 'reschedule_appointment' || name === 'cancel_appointment') {
     if ((name === 'reschedule_appointment' || name === 'cancel_appointment') && !canManageAppointments(session)) {
       return { ok: false, error: 'unknown_tool' };
