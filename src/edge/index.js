@@ -11,6 +11,7 @@ import { createClient } from '@supabase/supabase-js';
 import { CallSession } from './durable_objects/CallSession.js';
 import { processDueEmails, unsubscribeByToken } from './services/emailSender.js';
 import { kickNumberRetries, kickNumberRelease } from './services/numberRetry.js';
+import { kickProofPulse } from './services/proofPulse.js';
 import { webhookAuthMode, verifyTelnyx, verifyTwilioStyle } from './services/webhookAuth.js';
 
 export { CallSession };
@@ -573,6 +574,7 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(processDueEmails(env));
     ctx.waitUntil(kickNumberRetries(env));
+    ctx.waitUntil(kickProofPulse(env));
     ctx.waitUntil(kickNumberRelease(env));
   },
 };
