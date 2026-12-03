@@ -220,6 +220,13 @@ async function checkQuota(env, userId) {
     // even on a paid plan in the rare case a paid account gets flagged.
     if (userData.credits_locked) return { ok: false, message: GENERIC_MESSAGE };
 
+    // Expired plan: callers hear a neutral message that doesn't expose the business's billing.
+    // Separate query so a missing column can never block calls.
+    const { data: exp } = await supabase.from('users').select('plan_expired_at').eq('id', userId).maybeSingle();
+    if (exp?.plan_expired_at) {
+      return { ok: false, message: 'Thank you for calling. This line is temporarily unavailable. Please try again later.' };
+    }
+
     const limitMinutes = await getEffectiveLimitMinutes(supabase, userId, userData.plans?.limit_voice_minutes || 0);
     if (limitMinutes === 0) return { ok: true, message: null }; // 0 = unlimited
 
