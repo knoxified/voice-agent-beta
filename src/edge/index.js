@@ -12,6 +12,7 @@ import { CallSession } from './durable_objects/CallSession.js';
 import { processDueEmails, unsubscribeByToken } from './services/emailSender.js';
 import { kickNumberRetries, kickNumberRelease } from './services/numberRetry.js';
 import { kickProofPulse } from './services/proofPulse.js';
+import { kickReminderBot } from './services/reminderBot.js';
 import { kickPlanExpiry } from './services/planExpiry.js';
 import { webhookAuthMode, verifyTelnyx, verifyTwilioStyle } from './services/webhookAuth.js';
 
@@ -576,6 +577,7 @@ export default {
     ctx.waitUntil(processDueEmails(env));
     ctx.waitUntil(kickNumberRetries(env));
     ctx.waitUntil(kickProofPulse(env));
+    ctx.waitUntil(kickReminderBot(env));
     if (new Date().getUTCMinutes() < 10) ctx.waitUntil(kickPlanExpiry(env)); // once an hour
     ctx.waitUntil(kickNumberRelease(env));
   },
