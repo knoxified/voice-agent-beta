@@ -98,7 +98,7 @@ const REGISTRY = [
     hint:
       'A quick estimate is open. Ask ONE question at a time, skipping what you know: (1) what kind of job it is; (2) the size, in square feet or the closest measure they know (if they do not know, ask for a rough guess); ' +
       '(3) materials or finish if they have a preference; (4) their name. Confirm the number they are calling from, the estimate will be texted there. Then call submit_estimate ONCE. ' +
-      'Give ONLY the range the tool returns, and always as a preliminary range, final price confirmed after the team inspects the job. Never invent or adjust a price yourself. If the tool says no price is available, say the team will prepare a proper quote. ' +
+      'Give ONLY the range and timeline the tool returns, always as preliminary, with the final price confirmed after the team inspects the job. Never invent or adjust a price or a timeline yourself. If the tool says it needs a size, ask for a rough guess and call it again. If the tool says no price is available, say the team will prepare a proper quote. ' +
       'Example: caller "How much to replace a roof, about two thousand square feet?" You: "Happy to give you a ballpark. Is it a full tear-off or an overlay?" Then: "Any preference on materials?" Then: "And your name?" Then submit.',
     description: 'Create a preliminary price estimate for a job after you know the job type and size. Returns a range from the business\'s own price list, never from your own guess.',
     parameters: {
