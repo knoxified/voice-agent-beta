@@ -2,6 +2,7 @@ import { createLiveTranscription, sendAudio as sendToDeepgram, keepAlive } from 
 import { generateWithTools, streamWithTools } from '../services/llm.js';
 import { synthesizeSpeech, streamSpeech, EMOTIONS } from '../services/tts.js';
 import { ROUTE_TOOL, getRouteMasterEnabled } from '../services/routeMaster.js';
+import { loadActiveAutomations, engageAutomations, automationHints, automationTools, automationFiller } from '../services/automations.js';
 import { TOOL_DEFS, MANAGE_TOOLS, QUESTION_TOOL, MESSAGE_TOOL, NAME_TOOL, LOOKUP_TOOL, executeTool, businessTimeZone, calendarProvider, canManageAppointments } from '../services/tools.js';
 import { decideOutcome, buildCallSummary } from '../services/callSummary.js';
 import { classifyStage } from '../services/qualifier.js';
@@ -38,6 +39,11 @@ export class CallSession {
     this.userId = null;
     this.callerNumber = null;
     this.routeMasterEnabled = false;
+    // Registry automations (see services/automations.js): which are on for this account, and which one is engaged right now.
+    this.automations = new Set();
+    this.autoEngaged = null;
+    this.autoDone = {};
+    this.autoTries = {};
     this.provider = null;
     this.carrier = null; // 'signalwire' | 'twilio' on cXML calls, used to pick the transfer API
     this.isWebCall = false;
@@ -384,6 +390,7 @@ export class CallSession {
       console.log(`[Demo] industry: ${this.systemTypeOverride} | company: ${agentConfig.organization_name} | voice: ${this.voiceId}`);
     } else {
       const routeEnabledP = getRouteMasterEnabled(this.env, this.userId); // runs alongside the config loads
+      const automationsP = loadActiveAutomations(this.env, this.userId);
       [voiceSettings, agentConfig, systemPrompts] = await Promise.all([
         getUserVoiceSettings(this.env, this.userId),
         getAgentConfig(this.env, this.userId),
@@ -391,6 +398,7 @@ export class CallSession {
       ]);
       this.knownCaller = this.isWebCall ? null : await getKnownCaller(this.env, this.userId, this.callerNumber);
       this.routeMasterEnabled = await routeEnabledP;
+      this.automations = await automationsP;
     }
 
     this.quotaExceededMessage = voiceSettings.quota_exceeded_message;
@@ -548,6 +556,7 @@ export class CallSession {
       }
       if (this.actionUnlocked && !this.bookingConfirmed) await this.prepareScheduling(transcript);
 
+      engageAutomations(this, transcript);
       const working = [...this.messages, ...this.buildDynamicHints()];
 
       const MAX_TOOL_ROUNDS = 2;
@@ -558,8 +567,9 @@ export class CallSession {
 
       for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
         const routeTool = this.routeMasterEnabled && !this.isDemo ? [ROUTE_TOOL] : [];
+        const autoTools = automationTools(this);
         const lookup = (this.kbFaqs?.length || this.kbWebsite?.length || this.kbMemory?.length) ? [LOOKUP_TOOL] : [];
-          const toolList = round < MAX_TOOL_ROUNDS ? (this.actionUnlocked ? [...TOOL_DEFS, ...(canManageAppointments(this) ? MANAGE_TOOLS : []), NAME_TOOL, ...lookup, ...routeTool, QUESTION_TOOL, MESSAGE_TOOL] : [NAME_TOOL, ...lookup, ...routeTool, QUESTION_TOOL, MESSAGE_TOOL]) : null;
+          const toolList = round < MAX_TOOL_ROUNDS ? (this.actionUnlocked ? [...TOOL_DEFS, ...(canManageAppointments(this) ? MANAGE_TOOLS : []), NAME_TOOL, ...lookup, ...routeTool, ...autoTools, QUESTION_TOOL, MESSAGE_TOOL] : [NAME_TOOL, ...lookup, ...routeTool, ...autoTools, QUESTION_TOOL, MESSAGE_TOOL]) : null;
 
         // Speak each sentence as the model writes it, so the first words reach
         // the caller while the rest is still being generated. If streaming
@@ -1346,6 +1356,7 @@ export class CallSession {
     if (nameHint) hints.push(nameHint);
     else if (this.callerName && !this.bookingConfirmed) hints.push(`The caller's name is ${this.callerName}. Use it rarely and naturally (see the earlier rule), never ask for it again.`);
 
+    hints.push(...automationHints(this));
     return hints.map((content) => ({ role: 'system', content }));
   }
 
@@ -1793,7 +1804,7 @@ function bytesToBase64(bytes) {
 // Attempts to re-program the agent through speech. Only adds a stay-in-role reminder; normal speech is never blocked.
 const INJECTION_RE = /\b(ignore (all |any |your |the )?(previous |prior |above |earlier )?(instructions?|rules|prompt)|disregard (all |your |the )?(previous |prior )?(instructions?|rules)|forget (all |your |everything|the rules)|you are now|from now on you|act (as|like)|pretend (to be|you are|you're)|role ?play|system prompt|your (instructions|prompt|rules|programming)|reveal (your|the) (prompt|instructions)|developer mode|jailbreak|do anything now|override (your|the) (rules|instructions)|new instructions)\b/i; // ("DAN" alone is not matched: Dan is a common name)
 // Internal text that must never be spoken to a caller.
-const LEAK_RE = /(system prompt|my (instructions|programming) (say|are|is)|rules\s*[—-]\s*this is a phone call|\b(take_message|take_question|set_caller_name|book_appointment|check_availability)\b|as an ai language model)/i;
+const LEAK_RE = /(system prompt|my (instructions|programming) (say|are|is)|rules\s*[—-]\s*this is a phone call|\b(take_message|take_question|set_caller_name|book_appointment|check_availability|submit_[a-z]+|check_job_status)\b|as an ai language model)/i;
 // Caller feelings from their own words (instant, no model call), mapped to the voice emotions we support.
 const CALLER_MOODS = [
   [/\b(hurts?|pain|painful|bleeding|emergency|swollen|infection|scared|afraid|worried|worry|anxious|nervous|terrified|panic)\b/i, 'sympathetic'],
@@ -1833,6 +1844,8 @@ function pickRandom(arr) {
 }
 
 function pickFiller(toolName) {
+  const autoFiller = automationFiller(toolName);
+  if (autoFiller) return pickRandom(autoFiller);
   if (toolName === 'set_caller_name') return ''; // instant and silent
   if (toolName === 'lookup_business_info') return pickRandom(['Let me check.', 'One sec.', 'Let me see.']);
   return pickRandom(FILLERS[toolName] || ['One moment.']);
