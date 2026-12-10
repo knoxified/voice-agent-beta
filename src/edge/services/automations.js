@@ -92,7 +92,7 @@ const REGISTRY = [
     tool: 'submit_estimate',
     maxPerCall: 2,
     triggers: [
-      /\b(estimate|quote|ballpark|how much (would|will|does|do|is|for)|what (would|will) it cost|price (for|of|to)|cost (to|for|of)|square (feet|foot|metres|meters)|sq\.? ?(ft|feet)|rough (price|cost|number))\b/i,
+      /\b(estimate|quote|ballpark|how much (would|will|does|do|is|for|to|it)|what (would|will) it cost|price (for|of|to)|cost (to|for|of)|square (feet|foot|metres|meters)|sq\.? ?(ft|feet)|rough (price|cost|number))\b/i,
     ],
     filler: ['Let me work that out for you.', 'One moment while I run the numbers.', 'Give me a second to put that together.'],
     hint:
@@ -114,6 +114,85 @@ const REGISTRY = [
       },
       required: ['job_type'],
     },
+  },
+  {
+    key: 'claimbot',
+    catalogKey: 'claimbot',
+    endpoint: 'intake',
+    extra: { automation: 'claimbot' },
+    tool: 'submit_claimbot',
+    maxPerCall: 1,
+    triggers: [
+      /\b(claim|file a claim|accident|crash|collision|damage[d]?|stolen|theft|burglar\w*|break[- ]?in|fire|flood\w*|hail|windshield|totaled|total loss|injur\w*|lost my|my policy|my insurance)\b/i,
+    ],
+    filler: ['Let me get that recorded.', 'One moment while I file that.', 'Give me a second to note that down.'],
+    hint:
+      'A claim report is open. Be calm and kind, the caller may be stressed. Ask ONE question at a time, skipping what they already told you: (1) their name; (2) their policy number if they have it (fine if not); (3) what happened, in their words; (4) when and where; (5) whether anyone was hurt; (6) the best number: confirm the one they are calling from. ' +
+      'Then call submit_claimbot ONCE. If anyone is hurt or in danger right now, tell them to call emergency services first. Never say whether the claim is covered or approved, and never promise a payout or a timeline. ' +
+      'Example: caller "Someone hit my car in the parking lot." You: "I am sorry to hear that. Is everyone okay?" Then: "Can I take your name and policy number if you have it?" Then: "When and where did it happen?" Then submit. After the tool answers, say exactly what its instruction says.',
+    description: 'Record an insurance claim report (first notice of loss) after you know what happened. Call once per call.',
+    parameters: { type: 'object', properties: {
+      name: { type: 'string' }, phone: { type: 'string', description: 'Omit to use the number they called from.' }, email: { type: 'string' },
+      policy_number: { type: 'string' }, incident_type: { type: 'string', description: 'For example auto collision, theft, water damage, fire.' },
+      incident_date: { type: 'string', description: 'When it happened, as they said it.' }, location: { type: 'string' },
+      injuries: { type: 'string', description: 'Whether anyone was hurt, in a few words.' },
+      summary: { type: 'string', description: 'What happened, in the caller\'s words, 1 to 4 sentences.' },
+    }, required: ['summary'] },
+  },
+  {
+    key: 'screensync',
+    catalogKey: 'screensync',
+    endpoint: 'intake',
+    extra: { automation: 'screensync' },
+    tool: 'submit_screensync',
+    maxPerCall: 1,
+    triggers: [/\b(jobs?|vacanc\w*|apply|applying|application|applicant|resume|cv|hiring|interview|careers?|job openings?|work for you|(the|this|a|that) (position|role))\b/i],
+    filler: ['Let me note that down.', 'One moment while I record your details.', 'Give me a second to save that.'],
+    hint:
+      'A job applicant is calling. Be warm and professional. Ask ONE question at a time, skipping what they told you: (1) their name; (2) which role they are interested in; (3) their relevant experience, in a sentence or two; (4) when they could start or their availability; (5) their pay expectation if they are comfortable sharing; (6) the best number: confirm the one they are calling from. ' +
+      'Then call submit_screensync ONCE. Never say whether they will be hired or rejected, never promise an interview, and never discuss pay or role details you were not given. Do not ask about age, family, health, religion or anything personal that is not about the job. ' +
+      'Example: caller "I saw you are hiring." You: "Great, thanks for calling. May I have your name?" Then: "Which role caught your eye?" Then: "Tell me a little about your experience." Then submit. After the tool answers, say exactly what its instruction says.',
+    description: 'Record a job applicant\'s screening answers after you have their name, the role and their experience. Call once per call.',
+    parameters: { type: 'object', properties: {
+      name: { type: 'string' }, phone: { type: 'string', description: 'Omit to use the number they called from.' }, email: { type: 'string' },
+      position: { type: 'string' }, experience: { type: 'string' }, availability: { type: 'string' }, salary_expectation: { type: 'string' },
+      summary: { type: 'string', description: 'The candidate\'s background in their own words, 1 to 4 sentences.' },
+    }, required: ['summary'] },
+  },
+  {
+    key: 'returnbot',
+    catalogKey: 'returnbot',
+    endpoint: 'intake',
+    extra: { automation: 'returnbot' },
+    tool: 'submit_returnbot',
+    maxPerCall: 2,
+    triggers: [/\b(return|returning|refund|exchange|send (it )?back|rma|wrong (item|size|color)|damaged (item|order|package)|arrived (broken|damaged)|doesn'?t fit|not what i ordered|money back)\b/i],
+    filler: ['Let me log that return.', 'One moment while I record that.', 'Give me a second to put that in.'],
+    hint:
+      'A return or exchange request is open. Ask ONE question at a time, skipping what you know: (1) their name; (2) the order number; (3) which item; (4) roughly when they bought it; (5) why they want to return it; (6) whether they want a refund or an exchange. Confirm the number they are calling from. ' +
+      'Then call submit_returnbot ONCE per item. Never promise a refund amount, a date or that it will be approved. ' +
+      'Example: caller "I need to send back a jacket, it is too small." You: "Sorry about that. What is your name and the order number?" Then: "When did you buy it?" Then: "Would you like a refund or a different size?" Then submit. After the tool answers, say exactly what its instruction says.',
+    description: 'Record a return or exchange request after you have the order number, the item and the reason.',
+    parameters: { type: 'object', properties: {
+      name: { type: 'string' }, phone: { type: 'string', description: 'Omit to use the number they called from.' }, email: { type: 'string' },
+      order_number: { type: 'string' }, item: { type: 'string' }, purchase_date: { type: 'string', description: 'When they bought it, as they said it.' },
+      resolution: { type: 'string', enum: ['refund', 'exchange', 'store credit'] },
+      summary: { type: 'string', description: 'The reason for the return, in the caller\'s words.' },
+    }, required: ['summary'] },
+  },
+  {
+    key: 'stocksentinel',
+    catalogKey: 'stocksentinel',
+    endpoint: 'stock',
+    tool: 'check_stock',
+    maxPerCall: 4,
+    triggers: [/\b(in stock|out of stock|do you (still )?have|have you got|got any|availability of|back in stock|restock\w*|how many (do you have|are left)|sold out)\b/i],
+    filler: ['Let me check our stock.', 'One moment while I look that up.', 'Give me a second to check.'],
+    hint:
+      'The caller may be asking whether a product is in stock. Call check_stock with the item as they named it (for example "blue widget"). Say ONLY what the tool says: in stock, only a few left, or out of stock. Never give exact quantities and never promise it will still be there later. ' +
+      'If the item is not found, say you cannot see it in the stock list and offer to take a message so the team can confirm. Example: caller "Do you have the large gadget?" You: "Let me check." Then check_stock. Then read the answer.',
+    description: 'Check whether a product is in stock, from the business\'s own stock sheet.',
+    parameters: { type: 'object', properties: { item: { type: 'string', description: 'The product as the caller named it.' } }, required: ['item'] },
   },
   {
     key: 'statusync',
@@ -232,7 +311,7 @@ export async function runAutomation(session, toolName, args) {
   }
   try {
     const token = await sha256Hex(`${session.env.SUPABASE_SERVICE_ROLE_KEY}:${e.endpoint}`);
-    const body = { ...(args || {}), user_id: session.userId, call_id: session.callId || null, caller_number: session.callerNumber || null };
+    const body = { ...(args || {}), ...(e.extra || {}), user_id: session.userId, call_id: session.callId || null, caller_number: session.callerNumber || null };
     if (!body.phone) body.phone = session.callerNumber || null;
     const req = session.env.DASHBOARD.fetch(`https://dashboard.internal/api/internal/${e.endpoint}`, {
       method: 'POST',
