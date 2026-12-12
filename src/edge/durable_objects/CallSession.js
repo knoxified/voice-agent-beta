@@ -3,6 +3,7 @@ import { generateWithTools, streamWithTools } from '../services/llm.js';
 import { synthesizeSpeech, streamSpeech, EMOTIONS } from '../services/tts.js';
 import { ROUTE_TOOL, getRouteMasterEnabled } from '../services/routeMaster.js';
 import { loadActiveAutomations, engageAutomations, automationHints, automationTools, automationFiller } from '../services/automations.js';
+import { notifyCallEnded } from '../services/callEnded.js';
 import { TOOL_DEFS, MANAGE_TOOLS, QUESTION_TOOL, MESSAGE_TOOL, NAME_TOOL, LOOKUP_TOOL, executeTool, businessTimeZone, calendarProvider, canManageAppointments } from '../services/tools.js';
 import { decideOutcome, buildCallSummary } from '../services/callSummary.js';
 import { classifyStage } from '../services/qualifier.js';
@@ -1713,6 +1714,10 @@ export class CallSession {
         this.messages,
         { summary, outcome }
       );
+      // MemoMind / TaskGen: make the memo and tasks now, only for accounts that have them on.
+      if (!this.isDemo && (this.automations.has('memomind') || this.automations.has('taskgen'))) {
+        await notifyCallEnded(this.env, this.userId, this.callId);
+      }
 
       if (callerSpoke) {
         // Every call where the caller spoke is logged on the Leads page, including web

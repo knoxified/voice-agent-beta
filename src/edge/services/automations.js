@@ -13,6 +13,9 @@ import { createClient } from '@supabase/supabase-js';
 // x-cron-token = sha256(SERVICE_ROLE_KEY + ':' + endpoint). Reply: { ok, say } or { ok:false, skipped, say? }.
 // `say` is the instruction for what to tell the caller, the model follows it.
 
+// Automations with no tool of their own: the system triggers them from an event (a call ending), not from the caller's words.
+const HOOK_KEYS = ['memomind'];
+
 const ENGAGE_TURNS = 8; // how many caller turns an automation stays engaged after its last trigger
 const MAX_TRIES = 5; // hard cap on tool calls per automation per call, including failures
 
@@ -92,7 +95,7 @@ const REGISTRY = [
     tool: 'submit_estimate',
     maxPerCall: 2,
     triggers: [
-      /\b(estimate|quote|ballpark|how much (would|will|does|do|is|for|to|it)|what (would|will) it cost|price (for|of|to)|cost (to|for|of)|square (feet|foot|metres|meters)|sq\.? ?(ft|feet)|rough (price|cost|number))\b/i,
+      /\b(estimate|quote|ballpark|how much (would|will|does it|do you|is it|is the|for|to|it)|what (would|will) it cost|price (for|of|to)|cost (to|for|of)|square (feet|foot|metres|meters)|sq\.? ?(ft|feet)|rough (price|cost|number))\b/i,
     ],
     filler: ['Let me work that out for you.', 'One moment while I run the numbers.', 'Give me a second to put that together.'],
     hint:
@@ -195,6 +198,51 @@ const REGISTRY = [
     parameters: { type: 'object', properties: { item: { type: 'string', description: 'The product as the caller named it.' } }, required: ['item'] },
   },
   {
+    key: 'pulsepay',
+    catalogKey: 'pulsepay',
+    endpoint: 'pulsepay-call',
+    tool: 'check_balance',
+    maxPerCall: 2,
+    triggers: [/\b(what do i owe|how much (do|did) i owe|(my|the) (balance|bill|invoice|invoices)|pay (my|the|this) (bill|invoice|balance)|outstanding (balance|invoice|amount)|overdue|i'?ll pay|i will pay|pay (it )?(on|by|next|this)|payment (is|was) (late|due))\b/i],
+    filler: ['Let me look at your account.', 'One moment while I check that.', 'Give me a second to pull that up.'],
+    hint:
+      'A client may be asking what they owe, or promising to pay. Call check_balance right away: it identifies them by the number they are calling from, so you do not need to ask who they are. Read back ONLY what the tool says. ' +
+      'If they say when they will pay (for example "Friday" or "the 15th"), pass it as pay_by so reminders pause until then. Never discuss anyone else\'s account, never offer discounts or payment plans, and never take card numbers on the phone: the pay link is sent by text. ' +
+      'If the tool says it cannot verify, explain that for security you can only discuss an account when they call from the number on it. Example: caller "How much do I owe?" You: "Let me look at your account." Then check_balance. Then read the invoices and say you are texting the pay link.',
+    description: 'Look up the caller\'s open invoices by the number they are calling from, text them a secure pay link, and optionally record the date they promise to pay.',
+    parameters: { type: 'object', properties: { pay_by: { type: 'string', description: 'The date the caller promises to pay by, as they said it. Omit if they did not give one.' } }, required: [] },
+  },
+  {
+    key: 'leasesync',
+    catalogKey: 'leasesync',
+    endpoint: 'leasesync-call',
+    tool: 'lease_info',
+    maxPerCall: 3,
+    triggers: [/\b(my lease|lease (end|ends|expir\w*|renewal|is up)|renew(ing)? (my|the|our) lease|renew my|moving out|move out|when (does|is) my lease|not (going to )?renew(ing)?)\b/i],
+    filler: ['Let me look up your lease.', 'One moment while I check that.', 'Give me a second to find it.'],
+    hint:
+      'A tenant may be asking about their lease. Call lease_info with intent "ask" first: it identifies them by the number they are calling from, so you do not need to ask who they are. Read back ONLY what the tool says. ' +
+      'If they clearly say they want to renew, or clearly say they will not renew, call it again with intent "renew" or "not_renewing". Do not guess their intent. Never discuss rent, lease terms, deposits or fees, and never discuss other tenants. ' +
+      'If the tool says it cannot verify, explain that for security you can only discuss a lease when they call from the number on it. Example: caller "When does my lease end?" You: "Let me look that up." Then lease_info. Then read the date and ask if they plan to renew.',
+    description: 'Look up the caller\'s lease by the number they are calling from, or record that they want to renew or will not renew.',
+    parameters: { type: 'object', properties: { intent: { type: 'string', enum: ['ask', 'renew', 'not_renewing'], description: 'ask to look it up; renew or not_renewing only when the caller clearly said so.' } }, required: ['intent'] },
+  },
+  {
+    key: 'taskgen',
+    catalogKey: 'taskgen',
+    endpoint: 'taskgen-call',
+    tool: 'add_task',
+    maxPerCall: 3,
+    triggers: [/\b(remind (us|the team|him|her)|add (a )?(task|to-?do)|make (a )?note to|have (the team|someone|\w+) (send|prepare|arrange|schedule|review|follow up)|follow up with (me|them|us) (on|about|tomorrow|next))\b/i],
+    filler: ['Let me add that.', 'One moment while I note that task.', 'Give me a second to put that on the list.'],
+    hint:
+      'The caller is asking for something to be DONE by the team (send a document, arrange a meeting, follow up). For a simple "tell them I called" message, use take_message instead. ' +
+      'Confirm what needs doing and who it is for, then call add_task ONCE per request with a short clear title. Never promise it will be done by a specific time. ' +
+      'Example: caller "Please have Sarah send me the proposal tomorrow." You: "Of course, I will note that for the team." Then add_task with title "Send proposal to caller", assignee "Sarah", due "tomorrow".',
+    description: 'Add a follow-up task for the team when a caller asks for something to be done, with a short title, who it is for and when it is due.',
+    parameters: { type: 'object', properties: { title: { type: 'string', description: 'What needs to be done, in a short clear sentence.' }, assignee: { type: 'string', description: 'Who it is for, if the caller said.' }, due: { type: 'string', description: 'When it is due, as the caller said it.' } }, required: ['title'] },
+  },
+  {
     key: 'statusync',
     catalogKey: 'statusync',
     endpoint: 'statusync',
@@ -237,9 +285,10 @@ export async function loadActiveAutomations(env, userId) {
       .select('is_enabled, automation_catalog!inner(key, is_active)')
       .eq('user_id', userId)
       .eq('is_enabled', true)
-      .in('automation_catalog.key', REGISTRY.map((e) => e.catalogKey));
+      .in('automation_catalog.key', [...REGISTRY.map((e) => e.catalogKey), ...HOOK_KEYS]);
     const keys = new Set((data || []).filter((r) => r.automation_catalog?.is_active).map((r) => r.automation_catalog.key));
     for (const e of REGISTRY) if (keys.has(e.catalogKey)) live.add(e.key);
+    for (const k of HOOK_KEYS) if (keys.has(k)) live.add(k);
   } catch (err) {
     console.error('[Automations] enabled check failed:', err.message);
   }
