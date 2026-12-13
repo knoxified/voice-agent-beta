@@ -569,8 +569,9 @@ export class CallSession {
       for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
         const routeTool = this.routeMasterEnabled && !this.isDemo ? [ROUTE_TOOL] : [];
         const autoTools = automationTools(this);
+        const bookingOff = !!this.automations?.blocked?.has('appointmate'); // on, but no calendar connected yet
         const lookup = (this.kbFaqs?.length || this.kbWebsite?.length || this.kbMemory?.length) ? [LOOKUP_TOOL] : [];
-          const toolList = round < MAX_TOOL_ROUNDS ? (this.actionUnlocked ? [...TOOL_DEFS, ...(canManageAppointments(this) ? MANAGE_TOOLS : []), NAME_TOOL, ...lookup, ...routeTool, ...autoTools, QUESTION_TOOL, MESSAGE_TOOL] : [NAME_TOOL, ...lookup, ...routeTool, ...autoTools, QUESTION_TOOL, MESSAGE_TOOL]) : null;
+          const toolList = round < MAX_TOOL_ROUNDS ? (this.actionUnlocked ? [...(bookingOff ? [] : TOOL_DEFS), ...(canManageAppointments(this) && !bookingOff ? MANAGE_TOOLS : []), NAME_TOOL, ...lookup, ...routeTool, ...autoTools, QUESTION_TOOL, MESSAGE_TOOL] : [NAME_TOOL, ...lookup, ...routeTool, ...autoTools, QUESTION_TOOL, MESSAGE_TOOL]) : null;
 
         // Speak each sentence as the model writes it, so the first words reach
         // the caller while the rest is still being generated. If streaming
@@ -1358,6 +1359,9 @@ export class CallSession {
     else if (this.callerName && !this.bookingConfirmed) hints.push(`The caller's name is ${this.callerName}. Use it rarely and naturally (see the earlier rule), never ask for it again.`);
 
     hints.push(...automationHints(this));
+    if (this.automations?.blocked?.has('appointmate')) {
+      hints.push('IMPORTANT: appointment booking is NOT available on this line right now. Never say you can book, check availability, reschedule or cancel. If a caller wants an appointment, use take_message and say the team will call them back to arrange a time.');
+    }
     return hints.map((content) => ({ role: 'system', content }));
   }
 

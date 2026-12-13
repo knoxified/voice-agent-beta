@@ -15,6 +15,8 @@ import { createClient } from '@supabase/supabase-js';
 
 // Automations with no tool of their own: the system triggers them from an event (a call ending), not from the caller's words.
 const HOOK_KEYS = ['memomind'];
+// Existing capabilities that are not registry tools but must still respect setup state.
+const GATE_KEYS = ['appointmate'];
 
 const ENGAGE_TURNS = 8; // how many caller turns an automation stays engaged after its last trigger
 const MAX_TRIES = 5; // hard cap on tool calls per automation per call, including failures
@@ -274,21 +276,30 @@ async function sha256Hex(input) {
   return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// Which registry automations this account has switched on. One query, any failure means "none".
+// Which registry automations this account has switched on AND finished setting up. One query, any failure means "none".
+// `live.blocked` lists automations that are on but not ready (for example AppointMate with no calendar connected),
+// so the agent can stop promising what it cannot deliver.
 export async function loadActiveAutomations(env, userId) {
   const live = new Set();
+  live.blocked = new Set();
   if (!userId || !env.DASHBOARD) return live;
   try {
     const supabase = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY);
-    const { data } = await supabase
-      .from('user_automations')
-      .select('is_enabled, automation_catalog!inner(key, is_active)')
-      .eq('user_id', userId)
-      .eq('is_enabled', true)
-      .in('automation_catalog.key', [...REGISTRY.map((e) => e.catalogKey), ...HOOK_KEYS]);
-    const keys = new Set((data || []).filter((r) => r.automation_catalog?.is_active).map((r) => r.automation_catalog.key));
-    for (const e of REGISTRY) if (keys.has(e.catalogKey)) live.add(e.key);
-    for (const k of HOOK_KEYS) if (keys.has(k)) live.add(k);
+    const keys = [...REGISTRY.map((e) => e.catalogKey), ...HOOK_KEYS, ...GATE_KEYS];
+    const run = (cols) =>
+      supabase.from('user_automations').select(`is_enabled, ${cols}automation_catalog!inner(key, is_active)`)
+        .eq('user_id', userId).eq('is_enabled', true).in('automation_catalog.key', keys);
+    let { data, error } = await run('setup_status, ');
+    // Before the readiness SQL has been run the column does not exist: behave exactly as before instead of switching everything off.
+    if (error) ({ data } = await run(''));
+    const ready = new Set(), blocked = new Set();
+    for (const r of data || []) {
+      if (!r.automation_catalog?.is_active) continue;
+      (r.setup_status === 'needs_setup' ? blocked : ready).add(r.automation_catalog.key);
+    }
+    for (const e of REGISTRY) if (ready.has(e.catalogKey)) live.add(e.key);
+    for (const k of HOOK_KEYS) if (ready.has(k)) live.add(k);
+    for (const k of blocked) live.blocked.add(k);
   } catch (err) {
     console.error('[Automations] enabled check failed:', err.message);
   }
