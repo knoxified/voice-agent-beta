@@ -16,6 +16,7 @@ import { kickReminderBot } from './services/reminderBot.js';
 import { kickLeaseSync } from './services/leaseSync.js';
 import { kickSystemJobs } from './services/systemJobs.js';
 import { kickPlanExpiry } from './services/planExpiry.js';
+import { kickUsageAlerts } from './services/usageAlerts.js';
 import { webhookAuthMode, verifyTelnyx, verifyTwilioStyle } from './services/webhookAuth.js';
 
 export { CallSession };
@@ -578,6 +579,7 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(processDueEmails(env));
     ctx.waitUntil(kickNumberRetries(env));
+    ctx.waitUntil(kickUsageAlerts(env));
     ctx.waitUntil(kickProofPulse(env));
     ctx.waitUntil(kickReminderBot(env));
     if (new Date().getUTCMinutes() < 10) ctx.waitUntil(kickPlanExpiry(env)); // once an hour
