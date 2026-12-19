@@ -96,7 +96,7 @@ function buildEmailHtml({ toName, industry, startTime }) {
             <table cellpadding="0" cellspacing="0" style="margin-bottom:32px;">
               <tr>
                 <td style="background:linear-gradient(135deg,#00e5ff,#3b82f6);border-radius:10px;">
-                  <a href="https://knoxified.org/get-started" style="display:block;padding:14px 28px;font-size:15px;font-weight:700;color:#0f172a;text-decoration:none;">
+                  <a href="https://knoxified.app/get-started" style="display:block;padding:14px 28px;font-size:15px;font-weight:700;color:#0f172a;text-decoration:none;">
                     Get your own AI agent &rarr;
                   </a>
                 </td>
@@ -112,7 +112,7 @@ function buildEmailHtml({ toName, industry, startTime }) {
               <tr><td style="border-top:1px solid #e2e8f0;padding-top:20px;">
                 <p style="margin:0;font-size:13px;color:#94a3b8;">
                   Knoxified &middot; AI Voice Agents &middot;
-                  <a href="https://knoxified.org" style="color:#0ea5e9;text-decoration:none;">knoxified.org</a>
+                  <a href="https://knoxified.app" style="color:#0ea5e9;text-decoration:none;">knoxified.app</a>
                 </p>
               </td></tr>
             </table>
@@ -139,7 +139,7 @@ export async function sendDemoBookingEmail(env, { toEmail, toName, industry, sta
     },
     body: JSON.stringify({
       sender: {
-        email: env.BREVO_SENDER_EMAIL || 'no-reply@mail.knoxified.org',
+        email: env.BREVO_SENDER_EMAIL || 'no-reply@mail.knoxified.app',
         name: env.BREVO_SENDER_NAME || 'Knoxified',
       },
       to: [{ email: toEmail, name: toName || toEmail }],
@@ -168,7 +168,7 @@ export async function sendNumberReadyEmail(env, { toEmail, number }) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'api-key': env.BREVO_API_KEY },
     body: JSON.stringify({
-      sender: { email: env.BREVO_SENDER_EMAIL || 'no-reply@mail.knoxified.org', name: env.BREVO_SENDER_NAME || 'Knoxified' },
+      sender: { email: env.BREVO_SENDER_EMAIL || 'no-reply@mail.knoxified.app', name: env.BREVO_SENDER_NAME || 'Knoxified' },
       to: [{ email: toEmail }],
       subject: 'Your Knoxified number is ready',
       htmlContent,

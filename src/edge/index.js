@@ -24,7 +24,7 @@ export { CallSession };
 const app = new Hono();
 
 app.use('/*', cors({
-  origin: ['https://dashboard.knoxified.org', 'https://knoxified.org'],
+  origin: ['https://dashboard.knoxified.app', 'https://knoxified.app'],
   allowMethods: ['GET', 'POST'],
 }));
 
@@ -33,7 +33,7 @@ app.get('/', (c) => c.json({ status: 'Knoxified Voice Agent running (Cloudflare 
 app.get('/test-do', async (c) => {
   const id = c.env.CALL_SESSION.idFromName('test-session');
   const stub = c.env.CALL_SESSION.get(id);
-  const res = await stub.fetch(new Request('https://voice.knoxified.org/test'));
+  const res = await stub.fetch(new Request('https://voice.knoxified.app/test'));
   const text = await res.text();
   return new Response(text, { headers: { 'Content-Type': 'application/json' } });
 });

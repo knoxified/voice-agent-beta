@@ -14,7 +14,7 @@ import { createClient } from '@supabase/supabase-js';
 
 const BATCH_SIZE = 15;
 const DAILY_CAP_PER_USER = 40;
-const AUTH_SERVICE_URL_DEFAULT = 'https://oauth.knoxified.org';
+const AUTH_SERVICE_URL_DEFAULT = 'https://oauth.knoxified.app';
 const GMAIL_SEND_URL = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
 const GRAPH_SEND_URL = 'https://graph.microsoft.com/v1.0/me/sendMail';
 

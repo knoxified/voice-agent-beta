@@ -150,7 +150,7 @@ function buildBody(env, entry, messages, temperature, tools, stream, override) {
 function headersFor(env, entry) {
   const key = entry.provider === 'gemini' ? env.GEMINI_API_KEY : entry.provider === 'groq' ? env.GROQ_API_KEY : env.OPENROUTER_API_KEY;
   const h = { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` };
-  if (entry.provider === 'openrouter') { h['HTTP-Referer'] = 'https://knoxified.org'; h['X-Title'] = 'Knoxified Voice Agent'; }
+  if (entry.provider === 'openrouter') { h['HTTP-Referer'] = 'https://knoxified.app'; h['X-Title'] = 'Knoxified Voice Agent'; }
   return h;
 }
 

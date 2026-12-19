@@ -8,7 +8,7 @@
 
 const CAL_API = 'https://api.cal.com/v2';
 const CAL_VERSION = '2024-08-13';
-const AUTH_SERVICE_URL_DEFAULT = 'https://oauth.knoxified.org';
+const AUTH_SERVICE_URL_DEFAULT = 'https://oauth.knoxified.app';
 const TIMEOUT_MS = 10000;
 
 // ---- connection (key + event type) -----------------------------------------

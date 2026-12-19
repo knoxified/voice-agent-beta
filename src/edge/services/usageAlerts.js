@@ -6,7 +6,7 @@
 
 const BREVO_API = 'https://api.brevo.com/v3/smtp/email';
 const STALE_MS = 48 * 3600 * 1000;
-const BILLING_URL = 'https://dashboard.knoxified.org/billing';
+const BILLING_URL = 'https://dashboard.knoxified.app/billing';
 
 function sbHeaders(env, extra = {}) {
   return { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`, ...extra };
@@ -55,7 +55,7 @@ async function sendEmail(env, toEmail, { subject, htmlContent }) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'api-key': env.BREVO_API_KEY },
     body: JSON.stringify({
-      sender: { email: env.BREVO_SENDER_EMAIL || 'no-reply@mail.knoxified.org', name: env.BREVO_SENDER_NAME || 'Knoxified' },
+      sender: { email: env.BREVO_SENDER_EMAIL || 'no-reply@mail.knoxified.app', name: env.BREVO_SENDER_NAME || 'Knoxified' },
       to: [{ email: toEmail }], subject, htmlContent,
     }),
   });
