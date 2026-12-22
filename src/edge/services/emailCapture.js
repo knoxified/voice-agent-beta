@@ -227,6 +227,16 @@ export function parseSpokenEmail(text) {
 
 // ---- when to run ----------------------------------------------------------------
 
+/** While collecting an address: has the caller moved on to talking about something else? */
+export function leftEmailSubject(text) {
+  const t = String(text || '').trim().replace(/['’]/g, '');
+  const looksLikeAddress = /@|\bat\s+(sign\b|g-?mail|yahoo|outlook|hotmail|icloud)|(\bdot\s*|\.)(com|org|net|ng|io|co|app)\b|\bunderscore\b|\be-?mail( address)? is\b|\d{2,}|(\b[a-z0-9]\b[\s,.\-]*){2,}/i.test(t);
+  if (looksLikeAddress) return false;
+  const question = /\?$/.test(t) || /^(what|whats|when|which|where|who|why|how|can|could|do|does|is|are|will|wait)\b/i.test(t);
+  const aboutBooking = /\b(calendar|appointment|book(ing)?|available|free|tomorrow)\b/i.test(t);
+  return question || aboutBooking || t.split(/\s+/).length > 3;
+}
+
 /** Did the agent just ask for an email (and not merely read one back)? */
 export function isEmailPrompt(text) {
   const t = String(text || '');

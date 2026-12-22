@@ -50,7 +50,7 @@ export async function getConnection(session) {
 
 // ---- low level request ------------------------------------------------------
 
-async function request(conn, method, path, { query, body } = {}) {
+async function request(conn, method, path, { query, body, version = CAL_VERSION } = {}) {
   const url = new URL(`${CAL_API}${path}`);
   for (const [k, v] of Object.entries(query || {})) if (v != null && v !== '') url.searchParams.set(k, String(v));
   const controller = new AbortController();
@@ -60,7 +60,7 @@ async function request(conn, method, path, { query, body } = {}) {
       method,
       headers: {
         Authorization: `Bearer ${conn.apiKey}`,
-        'cal-api-version': CAL_VERSION,
+        'cal-api-version': version,
         ...(body ? { 'Content-Type': 'application/json' } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
@@ -93,7 +93,9 @@ export async function fetchSlots(session, { date, tz, startIso, endIso }) {
   const conn = await getConnection(session);
   if (!conn.ok) return conn;
   const r = await request(conn, 'GET', '/slots', {
-    query: { eventTypeId: conn.eventTypeId, startTime: startIso, endTime: endIso, timeZone: tz },
+    // The slots endpoint has its own API version and takes start/end, not startTime/endTime.
+    version: '2024-09-04',
+    query: { eventTypeId: conn.eventTypeId, start: startIso, end: endIso, timeZone: tz },
   });
   if (!r.ok) return { ok: false, error: 'lookup_failed' };
 

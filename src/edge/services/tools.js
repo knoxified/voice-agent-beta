@@ -7,7 +7,7 @@
 import { triggerAutomation } from './n8n.js';
 import { rangesLabels } from './scheduling.js';
 import { logPendingQuestion } from './supabase.js';
-import { stripInvisible, editDistance } from './emailCapture.js';
+import { stripInvisible, editDistance, findEmailInText, parseSpokenEmail } from './emailCapture.js';
 import { pickRelevant } from './knowledge.js';
 import { runPlanRoute } from './routeMaster.js';
 import { isAutomationTool, runAutomation } from './automations.js';
@@ -387,6 +387,35 @@ function compareSpellings(prev, next) {
   };
 }
 
+// Everything the caller has said, so contact details and names can be checked against it.
+const callerLines = (session) => (session.messages || []).filter((m) => m.role === 'user').map((m) => String(m.content || ''));
+
+const DIGIT_WORDS = { zero: '0', oh: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9' };
+function spokenDigits(text) {
+  return String(text).toLowerCase()
+    .replace(/\b(zero|oh|one|two|three|four|five|six|seven|eight|nine)\b/g, (w) => DIGIT_WORDS[w])
+    .replace(/\b(double|triple)\s*(\d)/g, (m, k, d) => d.repeat(k === 'double' ? 2 : 3))
+    .replace(/\D/g, '');
+}
+
+// The model sometimes fills in a phone or email nobody gave. Only accept what the caller actually said.
+function callerSaidPhone(session, phone) {
+  return spokenDigits(callerLines(session).join(' ')).includes(phone.replace(/\D/g, '').slice(-7));
+}
+function callerSaidEmail(session, email) {
+  if (String(session.confirmedEmail || '').toLowerCase() === email) return true;
+  return callerLines(session).some((l) => findEmailInText(l) === email || parseSpokenEmail(l).email === email);
+}
+
+// Callers often say the agent's name ("Hi, Alex"). It is only their name if they say so.
+function isAgentNameNotCaller(session, name) {
+  const agent = String(session.agentConfig?.agent_nickname || '').trim().toLowerCase();
+  if (!agent || name.toLowerCase().split(' ')[0] !== agent.split(' ')[0]) return false;
+  const own = new RegExp(`\\b(my name is|my names|i am|i'm|call me|this is)\\s+${agent.split(' ')[0].replace(/[^a-z]/g, '')}\\b`, 'i');
+  const spelled = agent.split(' ')[0].split('').join('[\\s,.\\-]+');
+  return !callerLines(session).some((l) => own.test(l.replace(/’/g, "'")) || new RegExp(spelled, 'i').test(l));
+}
+
 async function runSetName(session, args) {
   const cleaned = String(args.name || '').replace(/[^A-Za-z\u00C0-\u024F'’ .,-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
   const name = collapseSpelling(cleaned).join(' ').slice(0, 80);
@@ -400,6 +429,9 @@ async function runSetName(session, args) {
         ? 'Stay warm and patient, never sound frustrated. Say you did not catch it and ask them to give each letter with a word, like "F as in Frank", one at a time. Then call set_caller_name again.'
         : 'Ask them to say or spell their name again, slowly.',
     };
+  }
+  if (isAgentNameNotCaller(session, name)) {
+    return { ok: false, error: 'agent_name', instruction: 'That is your own name, not theirs. Do not save it. Carry on, and ask for their name only when you need it.' };
   }
   session.nameFailures = 0;
   const prev = session.nameAttempts?.length ? session.nameAttempts[session.nameAttempts.length - 1] : null;
@@ -456,10 +488,10 @@ async function runTakeMessage(session, args) {
     if (!hasPlus && (digits.startsWith('0') || digits.length < 11)) {
       return { ok: false, error: 'need_country_code', instruction: `Ask which country code that number has (for example plus two three four for Nigeria, plus one for the US or Canada). ${COUNTRY_CODE_RULE} Then call this again with the number written as +code then number.` };
     }
-    phone = `+${digits}`;
+    if (callerSaidPhone(session, digits)) phone = `+${digits}`;
   }
   const email = String(args.callback_email || '').trim().toLowerCase();
-  const emailOk = EMAIL_RE.test(email) ? email : '';
+  const emailOk = EMAIL_RE.test(email) && callerSaidEmail(session, email) ? email : '';
   const hasCallerId = !!(session.callerNumber && String(session.callerNumber).replace(/\D/g, '').length >= 6);
 
   if (!phone && !emailOk && !hasCallerId) {

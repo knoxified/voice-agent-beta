@@ -28,7 +28,7 @@ import { getKnownCaller, saveContactToLead, saveLeadCallDetails,
 } from '../services/supabase.js';
 import { notifyPostCallSms } from '../services/postCallSms.js';
 import { buildGreeting } from '../services/greeting.js';
-import { parseSpokenEmail, isEmailPrompt, yesNo, spokenReadback, spellChars, spokenDomain, parseDomainOnly, domainResolves, findEmailInText, asksForEmailAgain, asksRepeat, EMAIL_PATTERN } from '../services/emailCapture.js';
+import { parseSpokenEmail, isEmailPrompt, yesNo, spokenReadback, spellChars, spokenDomain, parseDomainOnly, domainResolves, findEmailInText, leftEmailSubject, asksForEmailAgain, asksRepeat, EMAIL_PATTERN } from '../services/emailCapture.js';
 import { newDraft, draftEmail, applyCorrection, mergeRestatement, segmentLocal, rangeText, rangeLocked, lockRange, unlockAll, setRangeFromSpeech } from '../services/emailFix.js';
 
 export class CallSession {
@@ -871,6 +871,13 @@ export class CallSession {
     const cap = this.emailCap;
     if (/\b(rather not|do not want to|don'?t want to|no thanks|skip (it|that)|never ?mind|forget it|i'?ll pass|(?:don'?t|do not) have (?:an? )?e-?mail|no e-?mail|haven'?t got (?:an? )?e-?mail)\b/i.test(transcript)) {
       this.emailCap = { active: false, buf: '', pending: null, tries: 0, partialTurns: 0 };
+      return false;
+    }
+    // A question or an ordinary sentence is not part of an address: let the model answer it.
+    if (leftEmailSubject(transcript)) {
+      this.emailCap = { active: false, buf: '', pending: null, tries: 0, partialTurns: 0 };
+      this.sendToBrowser({ event: 'email_confirm', email: '', done: true });
+      console.log('[Email] caller changed subject, capture off');
       return false;
     }
     // A finished address in the caller's latest sentence beats stitching fragments together.
