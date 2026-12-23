@@ -646,6 +646,12 @@ export class CallSession {
         endAfter = false;
       }
 
+      // A reply that asks something is waiting for an answer, whatever end marker the model added.
+      if (endAfter && /\?/.test(aiText)) {
+        console.log('[Call] Not ending: the reply asks a question');
+        endAfter = false;
+      }
+
       this.pushAssistant(aiText);
 
       // Push the agent's reply text to the browser transcript panel.
@@ -1191,8 +1197,14 @@ export class CallSession {
       return Promise.resolve();
     }
     this.availabilityAskedTurn = null;
-    if (!this.bookingConfirmed && !this.automations?.blocked?.has('appointmate') && AVAILABILITY_RE.test(lastUser)) {
-      if (this.stage !== 'agreed') console.log(`[Stage] ${this.stage} -> agreed (caller asked about availability)`);
+    // Answering "which day would suit you?" with a day or time is agreeing to book.
+    const lastAgent = [...this.messages].reverse().find((m) => m.role === 'assistant')?.content || '';
+    const tz = businessTimeZone(this);
+    const answeredWhen = WHEN_TO_COME_RE.test(lastAgent)
+      && !/\b(don'?t|do not|not)\s+(want|need)\b|\bnot (now|interested)\b/i.test(lastUser)
+      && !!(parseDayMention(lastUser, tz) || parseTimeMention(lastUser) || /\b(morning|afternoon|evening)\b/i.test(lastUser));
+    if (!this.bookingConfirmed && !this.automations?.blocked?.has('appointmate') && (answeredWhen || AVAILABILITY_RE.test(lastUser))) {
+      if (this.stage !== 'agreed') console.log(`[Stage] ${this.stage} -> agreed (caller ${answeredWhen ? 'said when they can come' : 'asked about availability'})`);
       this.stage = 'agreed';
       this.actionUnlocked = true;
       this.availabilityAskedTurn = this.callerTurns;
@@ -1973,6 +1985,9 @@ const BOOKING_INTENT_RE = /\b(book|booking|schedule|appointment|reserve|set up (
 
 // Any question about when the business is free or busy. It opens the calendar in the same turn.
 export const AVAILABILITY_RE = /\b(availab(le|ility)|openings?|free (time|slot|spot|day)s?|(time|slot|spot|day)s?\b[^.?!]{0,30}\b(free|open|available|busy)|(are|will) (you|y'?all)( guys| people)? (be )?(free|open|busy)|do you( guys| people)? have (any )?(time|space|room)|any(thing)? (free|open)|check (the |your )?(calendar|diary|schedule|time)|when (can|could|should|are|will|would|do|is)\b[^.?!]{0,20}\b(you|i|we)\b|(can|could) (i|we) come)/i;
+
+// The agent asking the caller when they would like to come.
+const WHEN_TO_COME_RE = /(\b(which|what) (day|date|time)\b|\bwhen (would|can|could|will|works|is|should)\b|\bmorning or (an? )?afternoon\b|\b(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b[^.?!]{0,30}\bwork)[^?]*\?/i;
 
 const STILL_THERE_LINES = [
   'Hello? Are you still there?',
