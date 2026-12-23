@@ -102,7 +102,7 @@ function buildChain(env, background = false) {
         : [env.GROQ_MODEL || 'openai/gpt-oss-20b', 'openai/gpt-oss-120b'];
       for (const model of [...new Set(groqModels)]) chain.push({ provider: 'groq', model });
     } else if (p === 'openrouter' && env.OPENROUTER_API_KEY) {
-      for (const model of list(env.OPENROUTER_MODELS || 'openai/gpt-oss-20b:free,google/gemma-4-26b-a4b-it:free,openai/gpt-oss-120b:free')) {
+      for (const model of list(env.OPENROUTER_MODELS || 'google/gemma-4-26b-a4b-it:free,nvidia/nemotron-3.5-lightning:free,nvidia/nemotron-3.5-super-vl:free,z-ai/glm-5.3:free')) {
         // Hard guard: only ":free" ids may ever be sent, so a typo cannot spend credits.
         if (!model.endsWith(':free')) { console.error(`[LLM] Refusing non-free OpenRouter model "${model}"`); continue; }
         chain.push({ provider: 'openrouter', model });
@@ -115,7 +115,7 @@ function buildChain(env, background = false) {
   return chain;
 }
 
-const isReasoning = (model) => /gpt-oss|qwen3|deepseek-r1|gemma-4/i.test(model) && !/gemini/i.test(model);
+const isReasoning = (model) => /gpt-oss|qwen3|deepseek-r1|gemma-4|nemotron|glm-/i.test(model) && !/gemini/i.test(model);
 
 function maxTokensFor(entry, hasTools, override) {
   if (override) return override;
@@ -137,7 +137,8 @@ function buildBody(env, entry, messages, temperature, tools, stream, override) {
     if (isReasoning(entry.model)) body.reasoning_effort = 'low';
     if (stream) body.stream_options = { include_usage: true };
   } else if (entry.provider === 'openrouter') {
-    if (isReasoning(entry.model)) body.reasoning = { effort: 'low' };
+    // A caller is waiting: switch thinking off where the model allows it, keep it low elsewhere.
+    if (isReasoning(entry.model)) body.reasoning = /nemotron-3\.5-super/i.test(entry.model) ? { enabled: false } : { effort: 'low' };
     if (stream) body.stream_options = { include_usage: true };
     body.provider = {
       require_parameters: !!tools?.length,              // only endpoints that really support tools
