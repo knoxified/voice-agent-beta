@@ -88,7 +88,7 @@ function tokenise(text) {
   let s = stripInvisible(text).toLowerCase();
   s = s.replace(/@/g, ' at ');
   // A dot / dash / underscore glued between characters is part of the address.
-  s = s.replace(/(?<=[a-z0-9])\.(?=[a-z0-9])/g, ' dot ');
+  s = s.replace(/(?<=[a-z0-9])\.(?=[a-z0-9])/g, ' softdot '); // punctuation, not a spoken "dot"
   s = s.replace(/(?<=[a-z0-9])-(?=[a-z0-9])/g, ' dash ');
   s = s.replace(/_/g, ' underscore ');
   s = s.replace(/\+/g, ' plus ');
@@ -110,6 +110,7 @@ function tokenise(text) {
       if (/^[a-z]$/.test(n)) { for (let k = 0; k < rep; k++) out.push({ t: 'L', v: n }); i += 1; continue; }
     }
 
+    if (w === 'softdot') { out.push({ t: 'S', v: '.', soft: true }); continue; }
     if (SYMBOL_WORDS[w] !== undefined) { out.push({ t: 'S', v: SYMBOL_WORDS[w] }); continue; }
     if (/^\d+$/.test(w)) { for (const ch of w) out.push({ t: 'D', v: ch }); continue; }
     if (isNumWord(w)) {
@@ -185,7 +186,8 @@ export function findEmailInText(text) {
   let [local, domain] = all[all.length - 1].toLowerCase().replace(/^\.+/, '').split('@');
   local = fixGluedNumbers(local);
   // Speech-to-text sprinkles dots into names ("knox.favour"). A dot only stays if the caller actually said "dot".
-  if (!/\bdots?\b/i.test(t)) local = local.replace(/\./g, '');
+  // Only a "dot" said before the at sign counts: the one in "dot com" says nothing about the name.
+  if (!/\b(dot|period|point)\b/i.test(t.split(/@|\bat\b/i)[0])) local = local.replace(/\./g, '');
   local = local.replace(/^[.\-_+]+|[.\-_+]+$/g, '');
   const e = `${local}@${domain}`;
   return local && EMAIL_RE.test(e) ? e : '';
@@ -216,9 +218,9 @@ export function parseSpokenEmail(text) {
   const atIdx = tokens.map((x) => (x.t === 'S' && x.v === '@' ? 1 : 0)).lastIndexOf(1);
   const spelled = tokens.some((x, i) => x.t === 'L' && tokens[i + 1]?.t === 'L' && tokens[i + 2]?.t === 'L');
   if (atIdx < 0) {
-    return { spelled, complete: false, hasAt: false, local: buildLocal(tokens.filter((x) => x.t !== 'S' || x.v !== '@')), domain: '', email: '' };
+    return { spelled, complete: false, hasAt: false, local: buildLocal(tokens.filter((x) => !x.soft && (x.t !== 'S' || x.v !== '@'))), domain: '', email: '' };
   }
-  const local = buildLocal(tokens.slice(0, atIdx));
+  const local = buildLocal(tokens.slice(0, atIdx).filter((x) => !x.soft)); // a dot stays only if the caller said it
   const domain = buildDomain(tokens.slice(atIdx + 1));
   const email = local && domain ? `${local}@${domain}` : '';
   const complete = !!email && EMAIL_RE.test(email);
@@ -230,7 +232,7 @@ export function parseSpokenEmail(text) {
 /** While collecting an address: has the caller moved on to talking about something else? */
 export function leftEmailSubject(text) {
   const t = String(text || '').trim().replace(/['’]/g, '');
-  const looksLikeAddress = /@|\bat\s+(sign\b|g-?mail|yahoo|outlook|hotmail|icloud)|(\bdot\s*|\.)(com|org|net|ng|io|co|app)\b|\bunderscore\b|\be-?mail( address)? is\b|\d{2,}|(\b[a-z0-9]\b[\s,.\-]*){2,}/i.test(t);
+  const looksLikeAddress = /@|\bat\s+(sign\b|g-?mail|yahoo|outlook|hotmail|icloud)|(\bdot\s*|\.)(com|org|net|ng|io|co|app)\b|\bunderscore\b|\be-?mail( address)? (is|starts|begins|ends)\b|\d{2,}|(\b[a-z0-9]\b[\s,.\-]*){2,}/i.test(t);
   if (looksLikeAddress) return false;
   const question = /\?$/.test(t) || /^(what|whats|when|which|where|who|why|how|can|could|do|does|is|are|will|wait)\b/i.test(t);
   const aboutBooking = /\b(calendar|appointment|book(ing)?|available|free|tomorrow)\b/i.test(t);

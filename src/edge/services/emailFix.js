@@ -124,6 +124,27 @@ function letterPatches(d, u) {
   return { text, changed };
 }
 
+// ---- "that part is wrong" without saying what it should be ----------------------------
+
+const BAD = "(?:wrong|incorrect|not right|not correct|not quite|off|missed|mistake)";
+const near = (part, t) => new RegExp(`(?:${part})\\b[^.?!]{0,25}\\b${BAD}|\\b${BAD}\\b[^.?!]{0,25}\\b(?:${part})`, 'i').test(t);
+
+/** 'domain' | 'local' | 'letter' | 'unsure' | null */
+export function complaintPart(utterance) {
+  const t = String(utterance || '').replace(/[’']/g, '');
+  if (near('(?:first|second|third|last) letter|a letter|one letter', t)) return 'letter';
+  if (near('ending|end part|last part|second part|domain|after the at(?: sign)?', t)) return 'domain';
+  if (near('first part|name part|beginning|before the at(?: sign)?', t)) return 'local';
+  if (/^\W*(?:its |it is )?(?:the )?(?:part )?before the at( sign)?\W*$/i.test(t)) return 'local';
+  if (/^\W*(?:its |it is )?(?:the )?(?:part )?after the at( sign)?\W*$/i.test(t)) return 'domain';
+  return new RegExp(`\\b${BAD}\\b|dont know which`, 'i').test(t) ? 'unsure' : null;
+}
+
+/** The caller said the whole name part again ("k n o x, two zero two"). It replaces that part only. */
+export function setLocal(draft, local) {
+  draft.local = [...local].map((c) => ({ c, l: true }));
+}
+
 // ---- main entry --------------------------------------------------------------------
 
 /** Apply one spoken correction to the draft. Returns { changed, needs } ("needs" = which range still needs a replacement). */

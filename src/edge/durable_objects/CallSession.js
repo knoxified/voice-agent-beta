@@ -29,7 +29,7 @@ import { getKnownCaller, saveContactToLead, saveLeadCallDetails,
 import { notifyPostCallSms } from '../services/postCallSms.js';
 import { buildGreeting } from '../services/greeting.js';
 import { parseSpokenEmail, isEmailPrompt, yesNo, spokenReadback, spellChars, spokenDomain, parseDomainOnly, domainResolves, findEmailInText, leftEmailSubject, asksForEmailAgain, asksRepeat, EMAIL_PATTERN } from '../services/emailCapture.js';
-import { newDraft, draftEmail, applyCorrection, mergeRestatement, segmentLocal, rangeText, rangeLocked, lockRange, unlockAll, setRangeFromSpeech } from '../services/emailFix.js';
+import { newDraft, draftEmail, applyCorrection, mergeRestatement, segmentLocal, rangeText, rangeLocked, lockRange, unlockAll, setRangeFromSpeech, complaintPart, setLocal } from '../services/emailFix.js';
 
 export class CallSession {
   constructor(state, env) {
@@ -762,6 +762,13 @@ export class CallSession {
       return true;
     }
 
+    if (g.stage === 'localfix') {
+      const local = parseSpokenEmail(transcript).local;
+      if (local) { setLocal(draft, local); return next('Got it.'); }
+      await this.emailSay("Sorry, could you spell the part before the at sign again, one letter at a time?");
+      return true;
+    }
+
     if (g.stage === 'domain') {
       if (yn === 'yes') { draft.domainLocked = true; return next(); }
       if (yn === 'no') { save({ stage: 'domainfix', walk: true }); await this.emailSay("Okay. Spell just the part after the at sign for me, slowly."); return true; }
@@ -795,6 +802,66 @@ export class CallSession {
     try { await this.speak(text); } catch (e) { console.error('[Email] speak failed:', e.message); }
   }
 
+  // Two-part capture, used when the whole address did not come through clearly: get the part
+  // before the at sign, lock it once the caller agrees, then ask only for the ending.
+  async askLocalPart() {
+    this.emailCap = { ...this.emailCap, active: true, buf: '', pending: null, step: 'local' };
+    await this.emailSay("Let's do it in two parts. First, just the part before the at sign. Spell it for me, slowly.");
+  }
+
+  async checkLocalPart(draft) {
+    this.emailCap = { ...this.emailCap, active: true, buf: '', pending: null, step: 'localcheck', draft };
+    await this.emailSay(`Before the at sign I have ${spellChars(draftEmail(draft).split('@')[0])}. Is that right?`);
+  }
+
+  async emailStep(transcript) {
+    const ec = this.emailCap;
+    const yn = yesNo(transcript);
+
+    if (ec.step === 'local') {
+      const inline = findEmailInText(transcript);
+      const p = parseSpokenEmail(transcript);
+      const full = inline || p.email;
+      const local = full ? full.split('@')[0] : p.local;
+      if (!local) { await this.emailSay("Go ahead, just the part before the at sign."); return true; }
+      await this.checkLocalPart(newDraft(`${local}@${full ? full.split('@')[1] : ''}`));
+      return true;
+    }
+
+    const draft = ec.draft;
+    if (ec.step === 'localcheck') {
+      if (yn === 'yes') {
+        draft.local.forEach((ch) => { ch.l = true; });
+        if (draft.domain && (await domainResolves(draft.domain))) return this.readBackDraft(draft, 'Good.');
+        this.emailCap = { ...ec, step: 'domain' };
+        await this.emailSay("Good, I've got that part. Now what comes after the at sign? For example, gmail dot com.");
+        return true;
+      }
+      const fix = applyCorrection(draft, transcript);
+      if (fix.changed && !fix.needs) { await this.checkLocalPart(draft); return true; }
+      const again = parseSpokenEmail(transcript);
+      if (again.spelled && again.local) { setLocal(draft, again.local); await this.checkLocalPart(draft); return true; }
+      this.emailCap = { ...ec, step: 'local', buf: '' };
+      await this.emailSay("Okay. Spell the part before the at sign for me again, slowly.");
+      return true;
+    }
+
+    // step 'domain': the name part is locked, only the ending is wanted.
+    if (['local', 'letter'].includes(complaintPart(transcript))) { await this.checkLocalPart(draft); return true; }
+    const dom = parseDomainOnly(transcript);
+    if (dom && (await domainResolves(dom))) { draft.domain = dom; draft.domainLocked = true; return this.readBackDraft(draft, 'Got it.'); }
+    await this.emailSay("I couldn't catch the ending. Say it like gmail dot com, or spell it letter by letter.");
+    return true;
+  }
+
+  async readBackDraft(draft, lead) {
+    const email = draftEmail(draft);
+    this.emailCap = { active: false, buf: '', pending: email, draft, tries: 0, partialTurns: 0 };
+    this.sendToBrowser({ event: 'email_confirm', email });
+    await this.emailSay(`${lead} ${spokenReadback(email)}. Is that right?`);
+    return true;
+  }
+
   // Returns true when this turn was fully handled here (the model must not answer it).
   async handleEmailCapture(transcript) {
     const ec = this.emailCap;
@@ -806,6 +873,17 @@ export class CallSession {
       return true;
     }
     if (!ec.active && !ec.pending) return false;
+
+    // While an address is being worked on, a booking question is answered without losing what is locked.
+    const bookingAside = AVAILABILITY_RE.test(transcript) && leftEmailSubject(transcript);
+    if (bookingAside && (ec.pending || ec.step)) { ec.aside = true; return false; }
+    if (ec.step) {
+      if (/\b(rather not|never ?mind|forget it|skip (it|that)|no e-?mail)\b/i.test(transcript)) {
+        this.emailCap = { active: false, buf: '', pending: null, tries: 0, partialTurns: 0 };
+        return false;
+      }
+      return this.emailStep(transcript);
+    }
 
     // The caller is answering our read-back. Corrections edit a DRAFT of the address: parts they
     // confirm are locked, parts they fix change, nothing else moves (see services/emailFix.js).
@@ -828,6 +906,8 @@ export class CallSession {
       }
 
       const yn = yesNo(transcript);
+      // After a side question, a "yes" may be answering that, so read the address back once more.
+      if (yn === 'yes' && ec.aside) { this.emailCap = { ...this.emailCap, aside: false }; return readBack('Just to be sure.'); }
       if (yn === 'yes') { this.confirmEmail(ec.pending); return false; } // model carries on, told the address is confirmed
 
       // They said the whole address again: merge it, without letting noise undo what is already confirmed.
@@ -841,6 +921,27 @@ export class CallSession {
 
       // Piece-by-piece fixes: "knox is right, it's favour with an f", "the z is an f", "no dots".
       const fix = applyCorrection(draft, transcript);
+      // "The ending is wrong" / "the first part is wrong": keep the other part locked and ask for just that one.
+      const part = complaintPart(transcript);
+      const ask = async (guide, question) => {
+        this.emailCap = { ...this.emailCap, draft, guide };
+        await this.emailSay(question);
+        return true;
+      };
+      if (part === 'domain') {
+        draft.local.forEach((ch) => { ch.l = true; });
+        draft.domainLocked = false;
+        return ask({ stage: 'domainfix' }, 'Okay, the first part stays. Spell just the part after the at sign for me.');
+      }
+      if (part === 'local' && !fix.changed) {
+        draft.domainLocked = true;
+        return ask({ stage: 'localfix' }, 'Okay, the ending stays. Spell just the part before the at sign for me.');
+      }
+      if (part === 'letter' && !fix.changed) {
+        const piece = segmentLocal(draft)[0];
+        draft.domainLocked = true;
+        return ask({ stage: 'chunk', range: piece, walk: true }, `Okay, let's go through it. Is ${spellChars(rangeText(draft, piece))} right?`);
+      }
       if (fix.needs) {
         this.emailCap = { ...ec, pending: ec.pending, draft };
         await this.emailSay("Okay. What should that part be? Spell just that part for me, slowly.");
@@ -851,7 +952,7 @@ export class CallSession {
         return readBack('Got it.');
       }
 
-      if (yn === 'no') {
+      if (yn === 'no' || part === 'unsure') {
         const rounds = (ec.rounds || 0) + 1;
         if (rounds >= 3) {
           this.emailCap = { active: true, buf: '', pending: null, draft: null, tries: ec.tries + 1, partialTurns: 0 };
@@ -863,6 +964,11 @@ export class CallSession {
         this.emailCap = { ...ec, draft, rounds, guide: { stage: 'where' } };
         await this.emailSay("I'm sorry about that. Where did I miss it? Is it the first part, the part after the at sign, a dot, or the numbers?");
         return true;
+      }
+      // Another kind of question: let the model answer it and keep the draft.
+      if (leftEmailSubject(transcript) && /\?\s*$|^(what|how|why|who|where|can|could|do|does|is|are)\b/i.test(transcript.trim())) {
+        this.emailCap = { ...this.emailCap, aside: true };
+        return false;
       }
       // Neither a yes, a no nor a fix: treat it as a fresh attempt below.
       this.emailCap = { active: true, buf: '', pending: null, draft: null, tries: ec.tries, partialTurns: 0 };
@@ -894,21 +1000,22 @@ export class CallSession {
         this.emailCap = { active: false, buf: '', pending: null, tries: 0, partialTurns: 0 };
         return false;
       }
+      if (/^\W*(ok(ay)?|yes|yeah|sure|alright|um+|uh+)\W*$/i.test(transcript)) {
+        await this.emailSay("Go ahead.");
+        return true;
+      }
       cap.partialTurns += 1;
-      if (cap.partialTurns >= 6) { this.emailCap = { active: false, buf: '', pending: null, tries: 0, partialTurns: 0 }; return false; }
-      if (cap.partialTurns >= 3) this.sendToBrowser({ event: 'email_confirm', email: '' });
-      let reply;
-      if (!p.hasAt) reply = cap.partialTurns === 1 ? "Got it. Go on, I'm listening. When you get to the at sign, just say at." : "Take your time, I'm still listening.";
-      else if (!p.domain) reply = "And what comes after the at sign?";
-      else reply = "Almost there. Could you say the ending again, the part after the at sign?";
-      await this.emailSay(reply);
+      if (cap.partialTurns === 1 && !p.hasAt) { await this.emailSay("Got it. Go on. When you get to the at sign, just say at."); return true; }
+      if (cap.partialTurns === 1 && !p.domain) { await this.emailSay('And what comes after the at sign?'); return true; }
+      // Still not a whole address: stop guessing and take it in two parts.
+      if (p.local.length >= 2) await this.checkLocalPart(newDraft(`${p.local}@${p.domain || ''}`));
+      else await this.askLocalPart();
       return true;
     }
 
     if (!(await domainResolves(p.domain))) {
-      cap.buf = '';
-      cap.partialTurns += 1;
-      await this.emailSay("I couldn't find that website name. Could you say the whole email again, and spell the part after the at sign?");
+      // The ending does not exist: keep the name part, confirm it, then ask only for the ending.
+      await this.checkLocalPart(newDraft(`${p.local}@`));
       return true;
     }
 
