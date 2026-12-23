@@ -96,3 +96,19 @@ test('while asking for the ending, the caller can go back to the first part', as
   await s.hear('yes');
   assert.match((await s.hear('the first part is wrong')).say, /Before the at sign I have/);
 });
+test('the known name fixes a similar-sounding mishearing, but the caller can overrule it', async () => {
+  for (const heard of ['bnox@gmail.com', 'tnox@gmail.com', 'nox@gmail.com', 'bnox2002@gmail.com']) {
+    const s = call();
+    await s.hear(heard);
+    assert.match(s.emailCap.pending, /^knox(2002)?@gmail\.com$/, heard);
+  }
+  const s = call();
+  await s.hear('bnox@gmail.com');
+  await s.hear('no, it is b n o x');
+  assert.equal(s.emailCap.pending, 'bnox@gmail.com');
+});
+test('an unrelated address is left alone', () => {
+  assert.equal(F.fitToName('favour', 'Knox'), 'favour');
+  assert.equal(F.fitToName('bob', 'Rob'), 'bob');
+  assert.equal(F.fitToName('knoxfavour', 'Knox'), 'knoxfavour');
+});

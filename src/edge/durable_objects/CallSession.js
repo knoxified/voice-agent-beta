@@ -29,7 +29,7 @@ import { getKnownCaller, saveContactToLead, saveLeadCallDetails,
 import { notifyPostCallSms } from '../services/postCallSms.js';
 import { buildGreeting } from '../services/greeting.js';
 import { parseSpokenEmail, isEmailPrompt, yesNo, spokenReadback, spellChars, spokenDomain, parseDomainOnly, domainResolves, findEmailInText, leftEmailSubject, asksForEmailAgain, asksRepeat, EMAIL_PATTERN } from '../services/emailCapture.js';
-import { newDraft, draftEmail, applyCorrection, mergeRestatement, segmentLocal, rangeText, rangeLocked, lockRange, unlockAll, setRangeFromSpeech, complaintPart, setLocal } from '../services/emailFix.js';
+import { newDraft, draftEmail, applyCorrection, mergeRestatement, segmentLocal, rangeText, rangeLocked, lockRange, unlockAll, setRangeFromSpeech, complaintPart, setLocal, fitToName } from '../services/emailFix.js';
 
 export class CallSession {
   constructor(state, env) {
@@ -809,6 +809,13 @@ export class CallSession {
     await this.emailSay("Let's do it in two parts. First, just the part before the at sign. Spell it for me, slowly.");
   }
 
+  // A first-time hearing of an address is checked against the name we already have.
+  // Corrections are never re-fitted: what the caller insists on wins.
+  fitEmail(email) {
+    const [local, domain] = String(email).split('@');
+    return `${fitToName(local, this.confirmedName || this.callerName || this.knownCaller?.name)}@${domain || ''}`;
+  }
+
   async checkLocalPart(draft) {
     this.emailCap = { ...this.emailCap, active: true, buf: '', pending: null, step: 'localcheck', draft };
     await this.emailSay(`Before the at sign I have ${spellChars(draftEmail(draft).split('@')[0])}. Is that right?`);
@@ -824,7 +831,7 @@ export class CallSession {
       const full = inline || p.email;
       const local = full ? full.split('@')[0] : p.local;
       if (!local) { await this.emailSay("Go ahead, just the part before the at sign."); return true; }
-      await this.checkLocalPart(newDraft(`${local}@${full ? full.split('@')[1] : ''}`));
+      await this.checkLocalPart(newDraft(this.fitEmail(`${local}@${full ? full.split('@')[1] : ''}`)));
       return true;
     }
 
@@ -1008,17 +1015,18 @@ export class CallSession {
       if (cap.partialTurns === 1 && !p.hasAt) { await this.emailSay("Got it. Go on. When you get to the at sign, just say at."); return true; }
       if (cap.partialTurns === 1 && !p.domain) { await this.emailSay('And what comes after the at sign?'); return true; }
       // Still not a whole address: stop guessing and take it in two parts.
-      if (p.local.length >= 2) await this.checkLocalPart(newDraft(`${p.local}@${p.domain || ''}`));
+      if (p.local.length >= 2) await this.checkLocalPart(newDraft(this.fitEmail(`${p.local}@${p.domain || ''}`)));
       else await this.askLocalPart();
       return true;
     }
 
     if (!(await domainResolves(p.domain))) {
       // The ending does not exist: keep the name part, confirm it, then ask only for the ending.
-      await this.checkLocalPart(newDraft(`${p.local}@`));
+      await this.checkLocalPart(newDraft(this.fitEmail(`${p.local}@`)));
       return true;
     }
 
+    p.email = this.fitEmail(p.email);
     this.emailCap = { active: false, buf: '', pending: p.email, draft: newDraft(p.email), tries: cap.tries, partialTurns: 0 };
     this.sendToBrowser({ event: 'email_confirm', email: p.email });
     console.log(`[Email] heard: ${p.email}`);

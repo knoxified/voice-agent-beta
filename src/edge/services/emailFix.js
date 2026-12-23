@@ -145,6 +145,28 @@ export function setLocal(draft, local) {
   draft.local = [...local].map((c) => ({ c, l: true }));
 }
 
+// ---- using what we already know ----------------------------------------------------
+
+/**
+ * Speech-to-text confuses similar letters ("bnox" for "knox"). When the heard name part is one
+ * sound away from the caller's known name, take the name. The read-back still confirms it.
+ */
+export function fitToName(local, fullName) {
+  let out = String(local || '');
+  for (const name of String(fullName || '').toLowerCase().split(/\s+/)) {
+    if (!/^[a-z]{4,}$/.test(name) || out.includes(name)) continue;
+    let hit = null;
+    for (let i = 0; i + name.length <= out.length && !hit; i++) {
+      const part = out.slice(i, i + name.length);
+      if (/^[a-z]+$/.test(part) && [...part].filter((ch, k) => ch !== name[k]).length === 1) hit = { i, len: name.length };
+    }
+    // The silent first letter gets lost entirely: "nox" for "knox".
+    if (!hit && out.startsWith(name.slice(1)) && /^(kn|wr|gn|ps)/.test(name)) hit = { i: 0, len: name.length - 1 };
+    if (hit) out = out.slice(0, hit.i) + name + out.slice(hit.i + hit.len);
+  }
+  return out;
+}
+
 // ---- main entry --------------------------------------------------------------------
 
 /** Apply one spoken correction to the draft. Returns { changed, needs } ("needs" = which range still needs a replacement). */
