@@ -571,7 +571,7 @@ export class CallSession {
         const autoTools = automationTools(this);
         const bookingOff = !!this.automations?.blocked?.has('appointmate'); // on, but no calendar connected yet
         const lookup = (this.kbFaqs?.length || this.kbWebsite?.length || this.kbMemory?.length) ? [LOOKUP_TOOL] : [];
-          const toolList = round < MAX_TOOL_ROUNDS ? (this.actionUnlocked ? [...(bookingOff ? [] : TOOL_DEFS), ...(canManageAppointments(this) && !bookingOff ? MANAGE_TOOLS : []), NAME_TOOL, ...lookup, ...routeTool, ...autoTools, QUESTION_TOOL, MESSAGE_TOOL] : [NAME_TOOL, ...lookup, ...routeTool, ...autoTools, QUESTION_TOOL, MESSAGE_TOOL]) : null;
+          const toolList = round < MAX_TOOL_ROUNDS ? (this.actionUnlocked ? [...(bookingOff ? [] : TOOL_DEFS), ...(canManageAppointments(this) && !bookingOff ? MANAGE_TOOLS : []), NAME_TOOL, ...lookup, ...routeTool, ...autoTools, ...(this.availabilityAskedTurn === this.callerTurns && !this.bookingFailed ? [] : [QUESTION_TOOL, MESSAGE_TOOL])] : [NAME_TOOL, ...lookup, ...routeTool, ...autoTools, QUESTION_TOOL, MESSAGE_TOOL]) : null;
 
         // Speak each sentence as the model writes it, so the first words reach
         // the caller while the rest is still being generated. If streaming
@@ -957,7 +957,11 @@ export class CallSession {
     const tz = businessTimeZone(this);
     this.timeNotOpen = null;
 
-    const day = parseDayMention(transcript, tz);
+    let day = parseDayMention(transcript, tz);
+    // "When are you free?" names no day: check the next business day now, so times come in this reply.
+    if (!day && !this.activeDate && this.availabilityAskedTurn === this.callerTurns) {
+      day = upcomingList(tz, 8).find((d) => d.i >= 1 && d.wd !== 'saturday' && d.wd !== 'sunday')?.ymd;
+    }
     if (day && (day !== this.activeDate || !this.availabilityCache.has(day))) {
       this.activeDate = day;
       if (day !== this.selectedSlot?.date) this.selectedSlot = null;
@@ -1069,6 +1073,15 @@ export class CallSession {
       this.prefetchStarted = true;
       this.stage = 'agreed';
       this.actionUnlocked = true;
+      return Promise.resolve();
+    }
+    this.availabilityAskedTurn = null;
+    if (!this.bookingConfirmed && !this.automations?.blocked?.has('appointmate') && AVAILABILITY_RE.test(lastUser)) {
+      if (this.stage !== 'agreed') console.log(`[Stage] ${this.stage} -> agreed (caller asked about availability)`);
+      this.stage = 'agreed';
+      this.actionUnlocked = true;
+      this.availabilityAskedTurn = this.callerTurns;
+      this.prefetchStarted = true; // looked up in this turn by prepareScheduling
       return Promise.resolve();
     }
     if (!this.actionUnlocked && !this.bookingConfirmed && BOOKING_INTENT_RE.test(lastUser) && !/\b(don'?t|do not|not)\s+(want|need)\s+to\s+book\b/i.test(lastUser)) {
@@ -1297,7 +1310,7 @@ export class CallSession {
     // A question went to the team but there is no way to reach the caller (web call, no caller ID, no contact given yet).
     const reachable = !!(this.followUp?.email || this.followUp?.phone || (this.callerNumber && String(this.callerNumber).replace(/\D/g, '').length >= 6));
     if (this.questionsLogged > 0 && !reachable && !this.bookingConfirmed && this.callerTurns - this.questionTurn <= 3) {
-      hints.push('You said the team will confirm something but you have no way to reach this caller. If you have not already, ask for the best email or phone number now, in one short natural sentence. Read it back once, and when they say yes use take_message with it (include what they asked). If they do not want to give one, drop it and keep helping; never ask more than twice.');
+      hints.push('You said the team will confirm something but you have no way to reach this caller. If you have not already, ask for the best email address now, in one short natural sentence. Do not ask for a phone number. Read the email back once, and when they say yes use take_message with it (include what they asked). If they do not want to give one, drop it and keep helping; never ask more than twice.');
     }
 
     if (this.knownCaller?.name && !this.bookingConfirmed) {
@@ -1348,7 +1361,7 @@ export class CallSession {
       hints.push(`The caller's confirmed name is ${this.confirmedName}. Use exactly this spelling everywhere.`);
     }
     if (this.bookingFailed && !this.followUp && this.callerTurns - (this.bookingFailedTurn || 0) <= 3) {
-      hints.push('Booking could not be completed. If you have not already, offer the follow-up now in your own words and follow the tool instruction (phone call: this number or email; web call: email or number, and always the country code for a number). If they decline, drop it kindly.');
+      hints.push('Booking could not be completed. If you have not already, offer the follow-up now in your own words and follow the tool instruction (phone call: this number or email; web call: email only, never ask for a number). If they decline, drop it kindly.');
     }
 
     if (this.guardTurn === this.callerTurns && this.guardTurn > 0) {
@@ -1365,6 +1378,12 @@ export class CallSession {
     if (nameHint) hints.push(nameHint);
     else if (this.callerName && !this.bookingConfirmed) hints.push(`The caller's name is ${this.callerName}. Use it rarely and naturally (see the earlier rule), never ask for it again.`);
 
+    if (this.actionUnlocked && !this.bookingConfirmed && !this.manageIntent && !this.bookingFailed && !this.automations?.blocked?.has('appointmate')) {
+      if (this.availabilityAskedTurn === this.callerTurns) {
+        hints.push('They asked about availability. Answer now with open times from the availability already looked up; times not listed are taken. Do not offer to take a message or ask how to reach them.');
+      }
+      hints.push('Do not ask for their email until they have chosen a time.');
+    }
     hints.push(...automationHints(this));
     if (this.automations?.blocked?.has('appointmate')) {
       hints.push('IMPORTANT: appointment booking is NOT available on this line right now. Never say you can book, check availability, reschedule or cancel. If a caller wants an appointment, use take_message and say the team will call them back to arrange a time.');
@@ -1558,7 +1577,7 @@ export class CallSession {
       '- Emotion: you may begin a reply with ONE marker when the moment clearly calls for it: [mood:sympathetic] (caller in pain, worried or upset), [mood:enthusiastic] (good news or excitement), [mood:calm] (tense or urgent), [mood:apologetic] (something went wrong), [mood:curious], [mood:confident], [mood:content]. Use it only when it fits, not on every reply, and never mention it.',
       '- If someone starts to give their name but you did not catch it (cut off or unclear), say so naturally and ask once, for example "Sorry, I missed your name, could you say it again?". Never carry on as if you heard it.',
       '- Never decide a caller is out of scope on your own. Ask what they mean first. Never say "that is outside our scope" or "take care" as a way to wrap up, and never offer to end the call. Only say goodbye once the caller is wrapping up.',
-      '- Whenever you say the team will follow up, call them back or send something, first use take_message. On a web call you have no phone number: ask whether they would like you to get back to them by email or by number, read it back, get a yes, then use it; after any number always ask for the country code and read it back with the code. On a phone call you already have their number, so do not ask for it (offer it, or email, instead).',
+      '- Whenever you say the team will follow up, call them back or send something, first use take_message. On a web call you have no phone number: ask for their email only, never for a number, read it back, get a yes, then use it. On a phone call you already have their number, so do not ask for it (offer it, or email, instead).',
       '- If someone says "help" or sounds distressed, slow down, say something caring, and ask what is happening before anything else.',
       '- Ending the call: when the caller has clearly finished (says bye, thanks that is all, nothing else) give one short warm goodbye and put the exact marker [END] at the very end of that final message. Use [END] only for that final goodbye, never mid-conversation, and never mention it. Do not offer more help after they have said they are done.',
       '- You are an AI. Never claim or imply you are a human. If someone sincerely asks whether you are a person, a robot or an AI, say plainly that you are an AI assistant in one calm sentence, then carry on helping.',
@@ -1836,6 +1855,9 @@ const LLM_MOOD_MAP = { upset: 'sympathetic', worried: 'sympathetic', in_pain: 's
 const MANAGE_INTENT_RE = /\b(re-?schedul\w*|postpone|cancel\w*|call off)\b|\b(move|change|push|shift)\b.{0,30}\b(appointment|booking|visit|consultation|slot)\b/i;
 
 const BOOKING_INTENT_RE = /\b(book|booking|schedule|appointment|reserve|set up (a|an) (time|visit|meeting|consultation)|which (day|days|time|times) (is|are|will|would|do|does|can|could|should|works?)|what (day|days) (is|are|will|would|can|could|works?)|what (time|times) (are|is|would|could|works?) (you|there|available|free|best)?|when (are|would|will) you (be )?(open|available|free)|any (day|days|slot|slots|openings?)|(have|got) (an? )?(openings?|slots?|spots?)|your availability|when (can|could|do) (i|we) (come|see|get|visit)|(can|could) i (come|see|get) (in|seen)|get it done|sign me up|let'?s book)\b/i;
+
+// Any question about when the business is free or busy. It opens the calendar in the same turn.
+export const AVAILABILITY_RE = /\b(availab(le|ility)|openings?|free (time|slot|spot|day)s?|(time|slot|spot|day)s?\b[^.?!]{0,30}\b(free|open|available|busy)|(are|will) (you|y'?all)( guys| people)? (be )?(free|open|busy)|do you( guys| people)? have (any )?(time|space|room)|any(thing)? (free|open)|check (the |your )?(calendar|diary|schedule|time)|when (can|could|should|are|will|would|do|is)\b[^.?!]{0,20}\b(you|i|we)\b|(can|could) (i|we) come)/i;
 
 const STILL_THERE_LINES = [
   'Hello? Are you still there?',

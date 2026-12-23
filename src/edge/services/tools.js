@@ -328,7 +328,7 @@ function followUpInstruction(session, original) {
   if (hasCallerNumber(session)) {
     return `${failed} Then offer, in your own words: "I can have the team reach out to you on this number if you are okay with that, or would you prefer email?" If they are fine with this number, use take_message (include what they wanted, and the time if there was one). If they prefer email, ask for it, read it back letter by letter, get a yes, then use take_message with callback_email.`;
   }
-  return `${failed} Say this is a web call, so you do not have their number, and ask: "would you like me to get back to you by email or by number?" Email: ask for it, read it back letter by letter, get a yes, then use take_message with callback_email. Number: ${COUNTRY_CODE_RULE} Then use take_message with callback_phone including the plus and country code. (${String(original || '').slice(0, 120)})`;
+  return `${failed} Ask for their email address so the team can follow up; do not ask for a phone number. Read it back letter by letter, get a yes, then use take_message with callback_email. (${String(original || '').slice(0, 120)})`;
 }
 
 async function runLookup(session, args) {
@@ -451,6 +451,11 @@ async function runSetName(session, args) {
     }
   }
 
+  // Already saved and read back: a "yes" or a later mention must not spell it out again.
+  if (prev && prev.toLowerCase() === chosen.toLowerCase() && !/\b(no|nope|wrong|not)\b/i.test(callerLines(session).pop() || '')) {
+    return { ok: true, instruction: 'That name is already saved. Do not spell or repeat it again. Carry on with what they asked.' };
+  }
+
   session.nameAttempts = [...(session.nameAttempts || []), chosen].slice(-6);
   session.confirmedName = chosen;
   session.callerName = chosen;
@@ -479,6 +484,12 @@ async function runTakeMessage(session, args) {
   if (message.length < 4) {
     return { ok: false, error: 'empty_message', instruction: 'Ask what they would like the team to follow up about.' };
   }
+  // Booking and availability are handled with the calendar, not passed to the team (unless the calendar failed).
+  const lastLine = callerLines(session).pop() || '';
+  if (session.actionUnlocked && !session.bookingFailed && !session.bookingConfirmed && !session.automations?.blocked?.has('appointmate')
+      && /\b(book|appointment|availab|slot|opening)/i.test(message) && !/\b(message|call (me )?back|get back to me)\b/i.test(lastLine)) {
+    return { ok: false, error: 'use_calendar', instruction: 'Do not take a message for this. Check availability and offer the open times.' };
+  }
   const rawPhone = String(args.callback_phone || '').trim();
   const digits = rawPhone.replace(/\D/g, '');
   let phone = '';
@@ -500,7 +511,7 @@ async function runTakeMessage(session, args) {
       error: 'need_contact',
       instruction: hasCallerNumber(session)
         ? 'Ask whether the team may reach them on the number they are calling from, or whether they would prefer email. Read an email back letter by letter and get a yes before calling this again.'
-        : `This is a web call, so you have no way to reach them yet. Ask whether they would like you to get back to them by email or by number. Read an email back letter by letter. ${COUNTRY_CODE_RULE} Call this again once they say yes.`,
+        : `This is a web call, so you have no way to reach them yet. Ask for their email address only, never a phone number. Read it back letter by letter and get a yes. Call this again once they say yes.`,
     };
   }
   session.followUp = {
@@ -537,7 +548,7 @@ async function runTakeQuestion(session, args) {
     return {
       ok: true,
       noted: true,
-      instruction: 'Say plainly that you do not have that information (for example "I don\'t have the exact answer on that one"). Then, in the same reply, ask whether they would like the team to get back to them by email or by number. Read an email back letter by letter. For a number also ask the country code and read it back with the code. When they say yes, use take_message with it and what they asked. Do not guess an answer. If they do not want to give one, drop it and keep helping.',
+      instruction: 'Say plainly that you do not have that information (for example "I don\'t have the exact answer on that one"). Then, in the same reply, ask for their email so the team can get back to them. Do not ask for a phone number. Read the email back letter by letter. When they say yes, use take_message with it and what they asked. Do not guess an answer. If they do not want to give one, drop it and keep helping.',
     };
   }
   return {
